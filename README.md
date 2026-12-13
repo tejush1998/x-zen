@@ -13,26 +13,30 @@ Self-hosted, free and open source.
 
 The best way to keep up with your feed is as a list of topics. It saves you from excessive context switching and keeps doomscrolling from taking over. It's about taking in information with a level head, and taking back your time without the fear of missing out.
 
-## What can I do and not do?
+## What you give up
 
-You can't post, reply, or scroll a regular chronological home timeline. If that
-sounds hard, it is. But that's the point: nothing to
-post, no replies to check, nothing pulling you back in every five minutes.
+You delete X from your phone. X Zen runs on your computer, so it isn't for
+everyone. You can't scroll an endless timeline, and you can't post or reply
+unless you do it programmatically (see the end of [Setup](#setup)). That's the
+point: nothing to post, no replies to check, nothing pulling you back every
+five minutes.
 
 You can still like a tweet or follow someone. Those are one-sided: you act on
-what you read, and nothing comes back to pull you in. If you really need to
-post, see the end of [Setup](#setup).
+what you read, and nothing comes back to pull you in.
 
-## What does it do differently?
+## What you get
 
+- **A few topics a day, then it ends**: one scrape a day, and the Scrape button
+  waits until tomorrow.
 - **No noise**: ads, memes, engagement bait and empty rage are hidden. One click
   shows them if you want to check.
+
+## Extras
+
+It's also slowly become a small lab for adding context to tweets. All optional.
+
 - **Gists**: every tweet gets a one-line summary of what it claims and why, so
   you get the point without reading the whole thing.
-- **One scrape a day**: you catch up once, and the Scrape button waits until
-  tomorrow.
-- **Folds**: kinds of tweets you rarely open, like opinion in other languages,
-  sit under a "+N more" line, one click away.
 - **Why they think this**: on any tweet, see the author's own earlier posts that
   explain where the take comes from.
 - **Recommended**: a few tweets worth reading next, picked for being close to
@@ -41,6 +45,8 @@ post, see the end of [Setup](#setup).
   they stand on it.
 - **Live translation**: tweets and bios in other languages are shown in English,
   with the original one tap away.
+- **Folds**: kinds of tweets you rarely open, like opinion in other languages,
+  sit under a "+N more" line, one click away.
 
 ## Setup
 
