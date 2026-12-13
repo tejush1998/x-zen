@@ -12,7 +12,8 @@ RUN nimble install -y --depsOnly
 COPY . .
 RUN nimble build -d:release -d:strip \
     && nimble scss \
-    && nimble md
+    && nimble md \
+    && nim c -d:release -d:strip --hints:off -o:xclient-bin xclient/src/xclient.nim
 
 # Same Debian release as the build stage, so the binary finds the glibc it was linked against
 FROM debian:bookworm-slim
@@ -39,6 +40,8 @@ RUN set -e; \
 
 WORKDIR /app
 COPY --from=nim /src/nitter/nitter ./xnitter
+# the X client on its own, for tools/post
+COPY --from=nim /src/nitter/xclient-bin ./xclient
 COPY --from=nim /src/nitter/public ./public
 COPY nitter.example.conf xtime.config.example.jsonc docker-entrypoint.sh ./
 

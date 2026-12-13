@@ -20,7 +20,9 @@ sounds hard, it is. But that's the point: nothing to
 post, no replies to check, nothing pulling you back in every five minutes.
 
 You can still like a tweet or follow someone. Those are one-sided: you act on
-what you read, and nothing comes back to pull you in.
+what you read, and nothing comes back to pull you in. If you really need to
+post, see the end of [Setup](#setup).
+
 ## What does it do differently?
 
 - **Gists**: every tweet gets a one-line gist above it: what it claims or
@@ -101,6 +103,9 @@ Settings are in `data/xtime.config.jsonc`, each explained in a comment; run
 `docker compose restart` after editing. When a scrape fails with "Cookies are
 expired or invalid", put fresh values in `.env` and run
 `docker compose up -d --force-recreate`.
+
+If you really want to post, ask your coding agent to run `tools/post "text"`
+(`--reply-to <tweet URL>`, `--media FILE`). It shows the text and asks before posting.
 
 ## FAQ
 

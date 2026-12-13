@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Post a tweet or a reply from the command line. The dashboard stays read-only;
+# this is for the odd time you do want to say something, and it asks before posting.
+#
+#   tools/post "text"                              a new tweet
+#   tools/post "text" --reply-to <tweet URL or id> a reply
+#   tools/post "text" --media pic.png              with an image, GIF or MP4 (up to 4)
+#   tools/post "text" --yes                        skip the y/N question
+#
+# Uses the Docker container when it's running, otherwise a local build of
+# xclient/bin/xclient with AUTH_TOKEN and CT0 from .env (see "Without Docker").
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
+
+text="" reply="" yes=0 media=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --reply-to) reply="${2:?--reply-to needs a tweet URL or id}"; shift 2 ;;
+    --media) media+=("${2:?--media needs a file}"); shift 2 ;;
+    --yes|-y) yes=1; shift ;;
+    -h|--help) usage 0 ;;
+    -*) echo "unknown option $1" >&2; usage ;;
+    *) [ -z "$text" ] || { echo "give the text once, in quotes" >&2; exit 1; }; text="$1"; shift ;;
+  esac
+done
+[ -n "$text" ] || usage
+[ ${#media[@]} -le 4 ] || { echo "X allows at most 4 media files" >&2; exit 1; }
+for f in ${media[@]+"${media[@]}"}; do [ -f "$f" ] || { echo "no such file: $f" >&2; exit 1; }; done
+
+# A tweet URL works too: keep the id after /status/
+if [ -n "$reply" ]; then
+  reply="${reply##*/status/}"; reply="${reply%%[?#/]*}"
+  [[ "$reply" =~ ^[0-9]+$ ]] || { echo "--reply-to: not a tweet URL or id" >&2; exit 1; }
+fi
+
+# X counts every link as 23 characters
+counted=$(printf '%s' "$text" | sed -E 's#(https?://)?[A-Za-z0-9.-]+\.[A-Za-z]{2,}(/[^[:space:]]*)?#xxxxxxxxxxxxxxxxxxxxxxx#g' | wc -m | tr -d ' ')
+
+echo "----------------------------------------"
+printf '%s\n' "$text"
+echo "----------------------------------------"
+echo "$counted characters (links count as 23)${reply:+ · reply to $reply}${media[*]:+ · media: ${media[*]}}"
+[ "$counted" -le 280 ] || echo "Over 280: X only accepts this from Premium accounts." >&2
+if [ $yes -eq 0 ]; then
+  read -r -p "Post this? [y/N] " answer
+  [[ "$answer" =~ ^[Yy] ]] || { echo "Not posted."; exit 0; }
+fi
+
+args=(--post "$text")
+[ -z "$reply" ] || args+=(--reply-to "$reply")
+
+if docker compose ps --status running --quiet x-nitter 2>/dev/null | grep -q .; then
+  for f in ${media[@]+"${media[@]}"}; do
+    dest="/tmp/post-$(date +%s)-$(basename "$f")"
+    docker compose cp "$f" "x-nitter:$dest" >/dev/null
+    args+=(--media "$dest")
+  done
+  out=$(docker compose exec -T x-nitter ./xclient "${args[@]}")
+elif [ -x xclient/bin/xclient ]; then
+  for f in ${media[@]+"${media[@]}"}; do args+=(--media "$f"); done
+  [ ! -f .env ] || { set -a; . ./.env; set +a; }
+  out=$(xclient/bin/xclient "${args[@]}")
+else
+  echo "Start X Zen with 'docker compose up -d', or build xclient/bin/xclient (see the README)." >&2
+  exit 1
+fi
+
+id=$(printf '%s' "$out" | sed -nE 's/.*"id":"([0-9]+)".*/\1/p')
+[ -n "$id" ] || { echo "$out" >&2; exit 1; }
+echo "Posted: https://x.com/i/status/$id"
