@@ -8,6 +8,7 @@ type
   RateLimitError* = object of CatchableError
   NoSessionsError* = object of CatchableError
   InternalError* = object of CatchableError
+  AccountLockedError* = object of CatchableError  ## X locked the account behind the session (code 326)
   BadClientError* = object of CatchableError
 
   TimelineKind* {.pure.} = enum

@@ -129,6 +129,11 @@ routes:
     resp Http429, showError(
       &"Instance has been rate limited.<br>Use {link} or try again later.", cfg)
 
+  error AccountLockedError:
+    const link = a("Log in to x.com", href = "https://x.com")
+    resp Http503, showError(
+      &"X has temporarily locked the account this instance uses.<br>{link} to unlock it, then reload this page.", cfg)
+
   error NoSessionsError:
     const link = a("another instance", href = instancesUrl)
     resp Http429, showError(

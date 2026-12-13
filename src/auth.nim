@@ -180,6 +180,28 @@ proc readyIn*(req: ApiReq): int =
       wait = max(wait, session.apis[api].reset - now)
     result = min(result, wait)
 
+proc requestsLeft*(req: ApiReq): tuple[left, resetIn: int] =
+  ## Requests the pool can still make on this endpoint before every session
+  ## reaches the floor isLimited stops at (10 left), and the seconds until the
+  ## soonest of their windows resets. A session that hasn't used the endpoint
+  ## in its current window counts as limit - 10 (40 when the limit is unknown).
+  let now = epochTime().int
+  result.resetIn = int.high
+  for session in sessionPool:
+    let api = req.endpoint(session)
+    if session.limited and api != graphUserTweetsV2:
+      result.resetIn = min(result.resetIn, session.limitedAt + hourInSeconds - now)
+      continue
+    if api in session.apis and session.apis[api].reset > now:
+      let rl = session.apis[api]
+      result.left += max(rl.remaining - 10, 0)
+      result.resetIn = min(result.resetIn, rl.reset - now)
+    elif api in session.apis and session.apis[api].limit > 0:
+      result.left += max(session.apis[api].limit - 10, 0)
+    else:
+      result.left += 40
+  if result.resetIn == int.high: result.resetIn = 0
+
 proc invalidate*(session: var Session) =
   if session.isNil: return
   log "invalidating: ", session.pretty

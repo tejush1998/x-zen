@@ -27,6 +27,20 @@ proc cfTitle*(body: string): string =
   if stop < 0: return "unknown"
   body[contentStart ..< stop].splitWhitespace().join(" ")
 
+type RawError = object
+  code: int
+
+proc errorCodes(body: string): seq[int] =
+  ## The codes in a response's top-level "errors" array. Read as ints, not the Error enum,
+  ## because X sends codes the enum doesn't list and those would fail to parse.
+  for e in body.fromJson(tuple[errors: seq[RawError]]).errors:
+    result.add e.code
+
+proc hasAny(codes: seq[int]; errs: set[Error]): bool =
+  for c in codes:
+    for e in errs:
+      if c == ord(e): return true
+
 var
   pool: HttpPool
   disableTid: bool
@@ -145,6 +159,10 @@ template fetchImpl(result, fetchBody) {.dirty.} =
         let target = if apiProxy.len > 0 and "/1.1/" notin url.path:
                        ($url).replace("https://", apiProxy)
                      else: $url
+        let
+          targetUri = parseUri(target)
+          connWhy = connReason(c, targetUri)
+          connStart = epochTime()
         let respFut = c.get(target)
         if not await withTimeout(respFut, requestTimeoutMs):
           c.close()
@@ -157,6 +175,7 @@ template fetchImpl(result, fetchBody) {.dirty.} =
           raise newException(HttpRequestError,
             "X stopped sending the response after " & $(requestTimeoutMs div 1000) & "s")
         result = bodyFut.read()
+        pool.noteConn(targetUri, connWhy, epochTime() - connStart)
 
       getContent()
 
@@ -184,14 +203,20 @@ template fetchImpl(result, fetchBody) {.dirty.} =
         echo "[cloudflare] ", resp.status, " (", cfTitle(result), "), API: ", url.path, ", session: ", session.pretty
         raise rateLimitError()
 
-      if result.startsWith("{\"errors"):
-        let errors = result.fromJson(Errors)
-        if errors notin errorsToSkip:
+      # X can send "errors" next to "data" (e.g. a locked account gets the user but no timeline),
+      # so look for the key anywhere in the top-level object, not only at the start.
+      if result.startsWith('{') and "\"errors\":" in result:
+        let errors = errorCodes(result)
+        if not errors.hasAny(errorsToSkip):
           echo "Fetch error, API: ", url.path, ", errors: ", errors, ", session: ", session.pretty
-          if errors in {expiredToken, badToken, locked}:
+          if errors.hasAny({locked}):
+            # Keep the session: once the account is unlocked on x.com it works again without a restart.
+            echo "[sessions] X account is locked; log in to x.com to unlock it, session: ", session.pretty
+            raise newException(AccountLockedError, "X account is locked")
+          elif errors.hasAny({expiredToken, badToken}):
             invalidate(session)
             raise rateLimitError()
-          elif errors in {rateLimited}:
+          elif errors.hasAny({rateLimited}):
             # rate limit hit, resets after 24 hours
             setLimited(session, req)
             raise rateLimitError()
@@ -205,6 +230,8 @@ template fetchImpl(result, fetchBody) {.dirty.} =
       echo "ERROR 400, ", url.path, ": ", result, ", session: ", session.pretty
       raise newException(InternalError, $url)
   except InternalError as e:
+    raise e
+  except AccountLockedError as e:
     raise e
   except BadClientError as e:
     raise e
