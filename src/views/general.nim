@@ -55,6 +55,7 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
     link(rel="stylesheet", type="text/css", href="/css/fontello.css?v=7")
     link(rel="stylesheet", type="text/css", href="/css/recommend.css?v=7")
     link(rel="stylesheet", type="text/css", href="/css/summary.css?v=2")
+    link(rel="stylesheet", type="text/css", href="/css/reasons.css?v=7")
     link(rel="stylesheet", type="text/css", href="/css/translate.css?v=1")
 
     if theme.len > 0:
@@ -88,6 +89,7 @@ proc renderHead*(prefs: Prefs; cfg: Config; req: Request; titleText=""; desc="";
     script(src="/js/follow.js?v=3", `defer`="")
     script(src="/js/recommend.js?v=9", `defer`="")
     script(src="/js/summary.js?v=2", `defer`="")
+    script(src="/js/reasons.js?v=9", `defer`="")
     script(src="/js/translate.js?v=3", `defer`="")
 
     title:

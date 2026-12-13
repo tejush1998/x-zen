@@ -23,6 +23,18 @@ You can still like a tweet or follow someone. Those are one-sided: you act on
 what you read, and nothing comes back to pull you in.
 ## What does it do differently?
 
+- **Gists**: every tweet gets a one-line gist above it: what it claims or
+  implies and the reason it gives ("Argues X because Y"). The same LLM call that
+  sorts tweets into topics writes it, so it costs no extra calls; the tweet itself
+  sits underneath, two lines until you click it. **Reclassify this batch** in
+  **Settings** adds gists to tweets scraped before this existed.
+- **Folds**: tweets you rarely open sit under a "+N more …" line at the end of
+  their topic, one click away. You can fold explainers and opinion in other
+  languages, and how-tos outside the interests you describe. Set it up in the
+  `"fold"` section of `data/xtime.config.jsonc`; without it nothing folds.
+- **One scrape a day**: once today's scrape is done, the Scrape button waits
+  until tomorrow. Change `"scrapesPerDay"` in `data/xtime.config.jsonc` for
+  more (0 for no limit).
 - **Tweet recommendations** — switch it on
   from the dashboard's **Settings** menu. While it is on, every tweet page gets a **Recommended** button
   in the sidebar; clicking it finds 4-5 tweets worth reading next (nothing
@@ -36,6 +48,18 @@ what you read, and nothing comes back to pull you in.
   replies from the last two weeks (up to 100, no plain retweets): a
   one-line overview, then one line per topic they post about with their
   stance on it. 
+- **Why they think this**: the **⋯** menu next to a tweet's date has
+  "Why does @author think this?", which finds the author's own earlier
+  posts that explain it. The LLM states the claim and the main
+  pushback from the replies, then searches the author's posts from the last
+  six months and reads their latest posts and replies. It shows their tweets
+  as a list of one-line notes, each linking to the tweet: evidence, what
+  sources tell them, cause and effect, and answers to the pushback, plus
+  posts by others they retweeted when those make a point more fully. Settings in the
+  `"reasons"` section of `data/xtime.config.jsonc`; on/off in **Settings**.
+  A run uses about 4 of the account's 50 X searches per 15 minutes and
+  won't start when too few are left. Results are kept in SQLite, so
+  reopening a tweet costs nothing; Refresh searches again.
 - **Live translation**: on profiles, tweet pages and search, non-English
   tweets, quoted tweets and the bio are translated to English in place, with
   a "Show original" toggle under each.
@@ -91,7 +115,7 @@ months without a ban.
 
 **What does it cost?** X Zen is free. The LLM calls are on your key: a
 scrape sends the new tweets (about 60) to the LLM to name the topics and sort
-the tweets, plus any translations. On a small, fast model that's a fraction
+the tweets (and write each one's gist), plus any translations. On a small, fast model that's a fraction
 of a cent per scrape.
 
 **Can I use a local model?** Any OpenAI-compatible server that supports JSON

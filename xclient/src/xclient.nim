@@ -5,6 +5,7 @@
 ##   - like / unlike a tweet
 ##   - look up a user and whether you follow them
 ##   - follow / unfollow
+##   - post a tweet or reply (`--post "text" [--reply-to ID] [--media FILE]...`)
 ##
 ## Requests go through libcurl-impersonate (see xclient/curl) so X sees Chrome 124's
 ## TLS fingerprint, as it does with curl_cffi. One XClient keeps its cookies and its
@@ -13,7 +14,7 @@
 ## Built as a program, this file is a small CLI with scraper.py's old flags and JSON output,
 ## handy for checking X calls by hand, plus `xclient sessions` to write sessions.jsonl.
 
-import std/[asyncdispatch, json, strutils, times, uri, tables]
+import std/[asyncdispatch, json, strutils, times, uri, tables, os]
 import xclient/[curl, consts, transaction, parse]
 
 export CurlError
@@ -85,7 +86,11 @@ proc send(c: XClient, meth, url: string, headers: seq[(string, string)],
 proc doHandshake(c: XClient) {.async.} =
   let hdrs = @[("Accept-Language", "en-US,en;q=0.9"), ("Cache-Control", "no-cache"),
                ("Referer", "https://x.com"), ("User-Agent", userAgent)]
-  let home = await c.send("GET", "https://x.com", hdrs)
+  # Not x.com/home: since 2026-12 X serves /home from its new x-web app, which has no
+  # ondemand.s chunk map (and logged-out /home redirects to the login page). /i/jf/ still
+  # serves the responsive-web page with the chunk map, site key and animation frames,
+  # logged in or out. Same fix as XClientTransaction PR #48.
+  let home = await c.send("GET", homePageUrl, hdrs)
   try:
     let chunk = await c.send("GET", onDemandChunkUrl(home.body), hdrs)
     c.keys = deriveKeys(home.body, chunk.body)
@@ -104,9 +109,9 @@ proc ensureKeys(c: XClient, force = false) {.async.} =
 
 # ---------------------------------------------------------------- API requests
 
-proc apiHeaders(c: XClient, form: bool): seq[(string, string)] =
+proc apiHeaders(c: XClient, contentType: string): seq[(string, string)] =
   @[("authorization", "Bearer " & bearerToken),
-    ("content-type", if form: "application/x-www-form-urlencoded" else: "application/json"),
+    ("content-type", contentType),
     ("X-Twitter-Auth-Type", "OAuth2Session"),
     ("X-Twitter-Active-User", "yes"),
     ("Referer", "https://x.com/"),
@@ -119,16 +124,19 @@ proc clip(s: string, n = 300): string =
   if s.len > n: s[0 ..< n] & "…" else: s
 
 proc api(c: XClient, meth, url: string, body = "", form = false,
-    retried = false): Future[JsonNode] {.async.} =
-  ## An authenticated API call. Returns the parsed JSON body; raises on HTTP errors.
+    retried = false, contentType = ""): Future[JsonNode] {.async.} =
+  ## An authenticated API call. Returns the parsed JSON body (an empty object for an
+  ## empty 2xx reply, as media APPEND sends); raises on HTTP errors.
   await c.ensureKeys()
-  var h = c.apiHeaders(form)
+  let ctype = if contentType.len > 0: contentType
+              elif form: "application/x-www-form-urlencoded" else: "application/json"
+  var h = c.apiHeaders(ctype)
   h.add ("X-Client-Transaction-Id", c.keys.generateId(meth, parseUri(url).path))
   let resp = await c.send(meth, url, h, body)
   # A 404 on a valid endpoint usually means stale transaction keys: redo the handshake once.
   if resp.status == 404 and not retried:
     await c.ensureKeys(force = true)
-    return await c.api(meth, url, body, form, retried = true)
+    return await c.api(meth, url, body, form, retried = true, contentType = contentType)
   var parsed: JsonNode = nil
   try: parsed = parseJson(resp.body)
   except CatchableError: discard
@@ -153,6 +161,7 @@ proc api(c: XClient, meth, url: string, body = "", form = false,
     raise newException(XClientError,
       "status: " & $resp.status & ", message: \"" & clip(resp.body) & "\"")
   if parsed.isNil:
+    if resp.body.strip.len == 0: return newJObject()
     raise newException(XClientError, "X returned a non-JSON response: " & clip(resp.body))
   parsed
 
@@ -194,6 +203,73 @@ proc setLiked*(c: XClient, tweetId: string, liked = true) {.async.} =
         msgs.add e.getOrDefault("message").getStr($e)
     if msgs.len > 0:
       raise newException(XClientError, "Like failed: " & msgs.join("; "))
+
+proc mediaKind(path: string): tuple[mime, category: string] =
+  case path.splitFile.ext.toLowerAscii
+  of ".gif": ("image/gif", "tweet_gif")
+  of ".png": ("image/png", "tweet_image")
+  of ".jpg", ".jpeg": ("image/jpeg", "tweet_image")
+  of ".webp": ("image/webp", "tweet_image")
+  of ".mp4": ("video/mp4", "tweet_video")
+  else: raise newException(XClientError, "Unsupported media type: " & path)
+
+proc uploadMedia*(c: XClient, path: string): Future[string] {.async.} =
+  ## Uploads an image, GIF or MP4 through X's chunked upload (INIT, APPEND, FINALIZE,
+  ## then STATUS until processing is done) and returns its media id for postTweet.
+  let data = readFile(path)
+  let (mime, category) = mediaKind(path)
+  let init = await c.api("POST", mediaUploadUrl, "command=INIT&total_bytes=" & $data.len &
+    "&media_type=" & encodeUrl(mime) & "&media_category=" & category, form = true)
+  let id = init{"media_id_string"}.getStr()
+  if id.len == 0:
+    raise newException(XClientError, "Media upload failed at INIT: " & clip($init))
+  const chunk = 1024 * 1024
+  const boundary = "----xclientMediaBoundary7MA4YWxkTrZu0gW"
+  var i = 0
+  while i * chunk < data.len:
+    let part = data[i * chunk ..< min((i + 1) * chunk, data.len)]
+    let body = "--" & boundary & "\r\n" &
+      "Content-Disposition: form-data; name=\"media\"; filename=\"blob\"\r\n" &
+      "Content-Type: application/octet-stream\r\n\r\n" & part & "\r\n--" & boundary & "--\r\n"
+    discard await c.api("POST", mediaUploadUrl & "?command=APPEND&media_id=" & id &
+      "&segment_index=" & $i, body, contentType = "multipart/form-data; boundary=" & boundary)
+    inc i
+  var info = (await c.api("POST", mediaUploadUrl, "command=FINALIZE&media_id=" & id,
+    form = true)){"processing_info"}
+  var waited = 0
+  while not info.isNil and info{"state"}.getStr() in ["pending", "in_progress"]:
+    let secs = max(info{"check_after_secs"}.getInt(1), 1)
+    waited += secs
+    if waited > 120:
+      raise newException(XClientError, "Media processing took over 2 minutes")
+    await sleepAsync(secs * 1000)
+    info = (await c.api("GET", mediaUploadUrl & "?command=STATUS&media_id=" & id)){"processing_info"}
+  if not info.isNil and info{"state"}.getStr() == "failed":
+    raise newException(XClientError, "Media processing failed: " & clip($info))
+  id
+
+proc postTweet*(c: XClient, text: string, replyTo = "",
+    mediaIds: seq[string] = @[]): Future[string] {.async.} =
+  ## Posts a tweet (or a reply to replyTo) and returns its id. Same request as
+  ## twikit's create_tweet: up to 280 characters, plus media ids from uploadMedia.
+  var entities = newJArray()
+  for m in mediaIds: entities.add %*{"media_id": m, "tagged_users": []}
+  var vars = %*{"tweet_text": text, "dark_request": false,
+    "media": {"media_entities": entities, "possibly_sensitive": false},
+    "semantic_annotation_ids": []}
+  if replyTo.len > 0:
+    vars["reply"] = %*{"in_reply_to_tweet_id": replyTo, "exclude_reply_user_ids": []}
+  let payload = %*{"variables": vars, "features": parseJson(features), "queryId": createTweetQid}
+  let body = await c.api("POST", createTweetUrl, $payload)
+  let errs = body.getOrDefault("errors")
+  if not errs.isNil and errs.kind == JArray and errs.len > 0:
+    var msgs: seq[string]
+    for e in errs: msgs.add e.getOrDefault("message").getStr($e)
+    raise newException(XClientError, "Post failed: " & msgs.join("; "))
+  let id = body{"data", "create_tweet", "tweet_results", "result", "rest_id"}.getStr()
+  if id.len == 0:
+    raise newException(XClientError, "Post failed: no tweet id in X's reply: " & clip($body))
+  id
 
 proc lookupUser(c: XClient, username: string): Future[JsonNode] {.async.} =
   let vars = %*{"screen_name": username, "withSafetyModeUserFields": false}
@@ -255,7 +331,8 @@ when isMainModule:
     var count = 20
     var pages = 3
     var seen: seq[string]
-    var like, follow, unfollow, following, outPath = ""
+    var like, follow, unfollow, following, outPath, post, replyTo = ""
+    var media: seq[string]
     var unlike = false
     var p = initOptParser(commandLineParams(), longNoVal = @["unlike"])
     for kind, key, val in p.getopt():
@@ -276,6 +353,9 @@ when isMainModule:
         of "unfollow": unfollow = val
         of "following": following = val
         of "out": outPath = val
+        of "post": post = val
+        of "reply-to": replyTo = val
+        of "media": media.add val
         else:
           stderr.writeLine "unknown option --" & key
           return 1
@@ -302,7 +382,12 @@ when isMainModule:
     let c = newXClient(token, ct0)
     var payload: JsonNode
     try:
-      if like.len > 0:
+      if post.len > 0:
+        var mediaIds: seq[string]
+        for m in media: mediaIds.add waitFor c.uploadMedia(m)
+        let id = waitFor c.postTweet(post, replyTo, mediaIds)
+        payload = %*{"ok": true, "id": id}
+      elif like.len > 0:
         waitFor c.setLiked(like, not unlike)
         payload = %*{"ok": true, "liked": not unlike}
       elif following.len > 0:

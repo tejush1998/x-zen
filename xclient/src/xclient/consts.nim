@@ -15,11 +15,16 @@ const
   gql = "https://x.com/i/api/graphql/"
   homeTimelineUrl* = gql & "-X_hcgQzmHGl29-UXxz4sw/HomeTimeline"
   favoriteTweetUrl* = gql & "lI07N6Otwv1PhnEgXILM7A/FavoriteTweet"
+  # from x.com's logged-in JS bundle (queryId:"…",operationName:"CreateTweet"), as x-people used on 2026-11-16
+  createTweetQid* = "l4hk8uVGvR-a8kzQ4nOhPA"
+  createTweetUrl* = gql & createTweetQid & "/CreateTweet"
   unfavoriteTweetUrl* = gql & "ZYKSe-w7KEslx3JhSIk5LA/UnfavoriteTweet"
   userByScreenNameUrl* = gql & "NimuplG1OB7Fd2btCLdBOw/UserByScreenName"
   createFriendshipsUrl* = "https://x.com/i/api/1.1/friendships/create.json"
   destroyFriendshipsUrl* = "https://x.com/i/api/1.1/friendships/destroy.json"
   settingsUrl* = "https://api.x.com/1.1/account/settings.json"
+  mediaUploadUrl* = "https://upload.x.com/i/media/upload.json"
+  homePageUrl* = "https://x.com/i/jf/"   ## the page the transaction-id handshake reads
 
   features* = """{"creator_subscriptions_tweet_preview_api_enabled":true,""" &
     """"c9s_tweet_anatomy_moderator_badge_enabled":true,""" &

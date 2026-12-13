@@ -28,6 +28,7 @@ const PHASES = {
   "naming topics": "Naming today's topics",
   classifying: "Sorting tweets into topics",
   translating: "Translating non-English tweets",
+  "finding events": "Finding today's events",
 };
 const BINS = 6;
 
@@ -114,6 +115,7 @@ const ScrapeAnim = (() => {
 
   // Called on every status poll while a job runs.
   function update(active, cls) {
+    if (active.kind === "events") return; // the status bar is enough for a quick events pass
     ensure();
     const kind = active.kind === "reclassify" ? "reclassify" : "scrape";
     if (!running || s.ending) {

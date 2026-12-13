@@ -159,6 +159,10 @@ template fetchImpl(result, fetchBody) {.dirty.} =
         let target = if apiProxy.len > 0 and "/1.1/" notin url.path:
                        ($url).replace("https://", apiProxy)
                      else: $url
+        let
+          targetUri = parseUri(target)
+          connWhy = connReason(c, targetUri)
+          connStart = epochTime()
         let respFut = c.get(target)
         if not await withTimeout(respFut, requestTimeoutMs):
           c.close()
@@ -171,6 +175,7 @@ template fetchImpl(result, fetchBody) {.dirty.} =
           raise newException(HttpRequestError,
             "X stopped sending the response after " & $(requestTimeoutMs div 1000) & "s")
         result = bodyFut.read()
+        pool.noteConn(targetUri, connWhy, epochTime() - connStart)
 
       getContent()
 
