@@ -21,7 +21,7 @@ const
 
 type
   TransactionError* = object of CatchableError
-  ## The home page came back logged out (expired cookies) or bounced to /account/access.
+  ## The handshake page bounced to /account/access (account locked or suspended).
   SessionError* = object of TransactionError
 
   TransactionKeys* = object
@@ -58,10 +58,11 @@ proc onDemandChunkUrl*(html: string): string =
           "x.com redirected to /account/access instead of serving the app. The " &
           "account is restricted: open https://x.com/account/access in a browser to " &
           "see whether it's locked or suspended.")
-      raise newException(SessionError,
-        "x.com returned the logged-out page (" & $html.len & " bytes), so the " &
-        "transaction-id handshake can't run. The cookies are probably expired: " &
-        "log in again and refresh AUTH_TOKEN and CT0.")
+      # Not a cookie problem: the handshake page serves the chunk map logged out too,
+      # and expired cookies show up as a 401 on the API call instead.
+      raise newException(TransactionError,
+        "the x.com page (" & $html.len & " bytes) has no ondemand.s chunk map, so " &
+        "X probably changed its web app. The cookies are not the cause.")
     raise newException(TransactionError,
       "Couldn't find the ondemand.s chunk id in the x.com page (its layout changed).")
 
