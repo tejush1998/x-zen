@@ -35,8 +35,8 @@ what you read, and nothing comes back to pull you in.
 
 It's also slowly become a small lab for adding context to tweets. All optional.
 
-- **Gists**: every tweet gets a one-line summary of what it claims and why, so
-  you get the point without reading the whole thing.
+- **Gists**: every tweet in your topic list gets a one-line summary of what it
+  claims and why, so you get the point without reading the whole thing.
 - **Why they think this**: on any tweet, see the author's own earlier posts that
   explain where the take comes from.
 - **Recommended**: a few tweets worth reading next, picked for being close to
