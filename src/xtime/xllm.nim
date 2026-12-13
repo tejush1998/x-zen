@@ -1,7 +1,7 @@
 # x-time LLM calls: OpenAI-compatible chat/completions over HTTPS
 # Classification (chunked) + batched translation that tries the fallbacks
 import std/[json, asyncfutures, asyncdispatch, httpclient, strutils, os, options, tables]
-from std/unicode import runeLen
+from std/unicode import runeLen, runeSubStr
 import zippy
 import ./xstore
 import ./xconfig
@@ -76,7 +76,8 @@ proc langOf*(s: string): string =
   return v
 
 proc chatCompletionsBody*(model: string, systemPrompt: string,
-    userContent: string; reasoningEffort = ""; maxTokens = 0): JsonNode =
+    userContent: string; reasoningEffort = ""; maxTokens = 0;
+    extraBody: JsonNode = nil): JsonNode =
   result = %*{
     "model": model,
     "temperature": 0,
@@ -92,14 +93,19 @@ proc chatCompletionsBody*(model: string, systemPrompt: string,
   # a model stuck repeating itself stops here instead of running into the timeout
   if maxTokens > 0:
     result["max_tokens"] = %maxTokens
+  # provider-specific fields from the config (e.g. OpenRouter's "provider" routing)
+  if extraBody != nil:
+    for k, v in extraBody: result[k] = v
 
 proc callLlmChat*(model: string, baseUrl: string, apiKeyEnv: string,
     systemPrompt: string, userContent: string,
-    timeoutMs: int; reasoningEffort = ""; maxTokens = 0): Future[JsonNode] {.async.} =
+    timeoutMs: int; reasoningEffort = ""; maxTokens = 0;
+    extraBody: JsonNode = nil): Future[JsonNode] {.async.} =
   ## One chat/completions call; returns parsed content JSON or raises.
   let apiKey = if apiKeyEnv.len > 0: getEnv(apiKeyEnv) else: ""
   let url = baseUrl.strip(leading = false, trailing = true, {'/'}) & "/chat/completions"
-  let body = $chatCompletionsBody(model, systemPrompt, userContent, reasoningEffort, maxTokens)
+  let body = $chatCompletionsBody(model, systemPrompt, userContent, reasoningEffort, maxTokens,
+    extraBody)
   let (status, text) = await postJson(url, apiKey, body, timeoutMs)
   if status < 200 or status >= 300:
     var hint = text
@@ -119,7 +125,12 @@ proc callLlmChat*(model: string, baseUrl: string, apiKeyEnv: string,
 
 # ---------------------------------------------------------------- classify
 
-proc buildClassifySystemPrompt*(topics: seq[string], maxTopics: int): string =
+const directMaxWords = 40  # longer tweets always show their gist
+
+const tweetForms* = ["how_to", "mechanism", "data", "news", "launch", "opinion", "social"]
+
+proc buildClassifySystemPrompt*(topics: seq[string], maxTopics: int;
+    forms = false; interests = ""): string =
   var lines: seq[string] = @[
     "You classify tweets by assigning exactly ONE topic per tweet.",
     "Topics must be specific and mutually exclusive."
@@ -141,21 +152,41 @@ proc buildClassifySystemPrompt*(topics: seq[string], maxTopics: int): string =
   lines.add("""Mark noise=true for: ads, memes, engagement bait, motivational quotes, off-topic posts, shoutouts, low-effort replies; pure negativity without a solution, alternative, or takeaway; heavy personal opinion with low insight, UNLESS it contains a generalizable insight.
 Facts, mechanics, comparisons, data, reasoning, or a concrete takeaway are NOT noise.
 When in doubt, prefer noise=true. Noisy tweets still get the most accurate topic.
-confidence is 0..1. lang is the tweet language as a lowercase ISO 639-1 code ("en" for mostly English).""")
-  lines.add("""Respond with JSON only, no commentary, in exactly this shape:
-{"results":[{"tweet_id":"...","topic":"...","noise":false,"confidence":0.8,"lang":"en"}]}
-Include exactly one result per input tweet, using the same tweet_id values.""")
+confidence is 0..1. lang is the tweet language as a lowercase ISO 639-1 code ("en" for mostly English).
+gist is the tweet boiled down to one line in English, at most 25 words: what it claims or implies, and the reason it gives, e.g. "Claims X will happen because Y" or "Shows benchmark: A beats B on Z". No "This tweet", no hashtags or @handles; for jokes and banter just say what the joke is.
+direct is true when the tweet gets to its point the way a gist would: it makes one point, or two at most, straight away and in plain English, without beating around the bush. Length alone doesn't decide: a 40-word tweet stating one clear point is direct, and so is a plain claim, a clear joke or a direct question.
+direct is false when the tweet builds up, circles, tells a story or buries its point; makes three or more points; implies its real claim or is sarcastic or ironic; is over 40 "words"; or is not in English.
+Always write the gist, even for direct tweets.""")
+  var shape = "\"tweet_id\":\"...\",\"topic\":\"...\",\"noise\":false,\"confidence\":0.8,\"lang\":\"en\",\"gist\":\"...\",\"direct\":false"
+  if forms:
+    lines.add("""form is what the tweet GIVES the reader, not its subject; exactly one of:
+  how_to: a technique, prompt, config, workflow or tool usage the reader could apply themselves
+  mechanism: explains how or why something works or happened, with reasoning
+  data: mainly concrete numbers, benchmarks, prices, financials or a chart as evidence
+  news: reports that something happened (announcement, deal, resignation) without explaining it
+  launch: announces or promotes a product, feature, release or post
+  opinion: a take, prediction or verdict without supporting mechanism or data
+  social: personal life, banter, jokes, replies, memes, vague one-liners""")
+    shape.add ",\"form\":\"news\""
+    if interests.len > 0:
+      lines.add("relevant is true if the tweet directly matters to a reader whose interests are: " &
+        interests & " (their work, tools, security or costs), else false.")
+      shape.add ",\"relevant\":false"
+  lines.add("Respond with JSON only, no commentary, in exactly this shape:\n{\"results\":[{" & shape &
+    "}]}\nInclude exactly one result per input tweet, using the same tweet_id values.")
   lines.join("\n")
 
 proc buildClassifyUserContent*(tweets: seq[Tweet]): string =
+  ## Tweets as t1..tN: with 19-digit ids the model pinned some gists on the wrong tweet.
   var items: seq[JsonNode] = @[]
-  for tw in tweets:
+  for i, tw in tweets:
     var text = tw.text
-    if text.len > 500: text = text[0 ..< 500]
+    if text.runeLen > 1200: text = text.runeSubStr(0, 1200)  # the gist needs the whole argument
     items.add %*{
-      "id": tw.id,
+      "id": "t" & $(i + 1),
       "author": "@" & tw.authorUsername,
       "text": text,
+      "words": tw.text.splitWhitespace().len,  # small models misjudge length; the gist rule keys on this
       "has_links": tw.links.len > 0,
       "has_media": tw.media.len > 0
     }
@@ -179,7 +210,7 @@ proc planTopics(tweets: seq[Tweet], opts: ClassifyOpts): Future[seq[string]] {.a
     timeoutMs: opts.timeoutMs, chunk: 0, chunks: 1))
   let parsed = await callLlmChat(
     opts.model, opts.baseUrl, opts.apiKeyEnv, buildTopicPlanSystemPrompt(opts.maxTopics - 1),
-    buildClassifyUserContent(tweets), opts.timeoutMs, opts.reasoningEffort, maxTokens = 1500)
+    buildClassifyUserContent(tweets), opts.timeoutMs, opts.reasoningEffort, extraBody = opts.extraBody, maxTokens = 1500)
   var seen: Table[string, bool]
   for t in parsed{"topics"}.getElems():
     let name = t.getStr().strip()
@@ -201,14 +232,20 @@ proc classifyChunk(tweets: seq[Tweet], opts: ClassifyOpts, systemPrompt: string,
   let userContent = buildClassifyUserContent(tweets)
   let parsed = await callLlmChat(
     opts.model, opts.baseUrl, opts.apiKeyEnv, systemPrompt, userContent, opts.timeoutMs,
-    opts.reasoningEffort, maxTokens = 150 * tweets.len)  # answers take 40-65 per tweet
+    opts.reasoningEffort, extraBody = opts.extraBody, maxTokens = 260 * tweets.len)  # answers take 70-120 per tweet with the gist
 
   var byId: Table[string, bool]
-  for tw in tweets: byId[tw.id] = true
+  var wordsOf: Table[string, int]
+  for tw in tweets:
+    byId[tw.id] = true
+    wordsOf[tw.id] = tw.text.splitWhitespace().len
   var count = 0
   if parsed{"results"} != nil and parsed{"results"}.kind == JArray:
     for r in parsed{"results"}:
-      let id = r{"tweet_id"}.getStr()
+      let key = r{"tweet_id"}.getStr().strip().toLowerAscii()
+      let n = if key.startsWith("t"): (try: parseInt(key[1 .. ^1]) except ValueError: 0) else: 0
+      if n < 1 or n > tweets.len: continue
+      let id = tweets[n - 1].id
       if not byId.getOrDefault(id, false): continue
       byId[id] = false  # the model sometimes answers for a tweet twice
       var conf: Option[float] = none(float)
@@ -223,13 +260,25 @@ proc classifyChunk(tweets: seq[Tweet], opts: ClassifyOpts, systemPrompt: string,
         topic = allowed.getOrDefault(topic.strip().toLowerAscii(), "other")
         if topic == "other" and named.cmpIgnoreCase("other") != 0:
           echo "[xtime] classify: \"", named, "\" isn't one of the batch's topics, filed under other"
-      result.add Assignment(
+      var a = Assignment(
         tweetId: id,
         topic: topic,
         noise: r{"noise"} != nil and r{"noise"}.getBool(),
         confidence: conf,
-        lang: langOf(r{"lang"}.getStr())
+        lang: langOf(r{"lang"}.getStr()),
+        summary: r{"gist"}.getStr().strip()
       )
+      # a direct tweet already reads like its gist, so it shows on its own; the
+      # model calls long and non-English tweets direct too, hence the limits here
+      if r{"direct"}.getBool() and a.lang in ["", "en"] and
+          wordsOf[id] <= directMaxWords:
+        a.summary = ""
+      if opts.forms:
+        let form = r{"form"}.getStr().strip().toLowerAscii()
+        if form in tweetForms: a.form = form
+        if opts.interests.len > 0 and r{"relevant"} != nil and r{"relevant"}.kind == JBool:
+          a.relevant = some(r{"relevant"}.getBool())
+      result.add a
       count.inc
   addClassifyProgress(count)
 
@@ -252,7 +301,7 @@ proc classifyTweets*(tweets: seq[Tweet], opts: ClassifyOpts): Future[seq[Assignm
     topics = await plan
     for t in topics: allowed[t.toLowerAscii()] = t
   setClassifyPhase("classifying", tweets.len, "classifying " & $tweets.len & " tweets")
-  let systemPrompt = buildClassifySystemPrompt(topics, opts.maxTopics)
+  let systemPrompt = buildClassifySystemPrompt(topics, opts.maxTopics, opts.forms, opts.interests)
   let wave = max(opts.chunkConcurrency, 1)
   var firstError: ref Exception
   var pending: seq[int] = @[]
@@ -312,7 +361,7 @@ proc translateChat(userContent: string, opts: TranslateOpts,
       timeoutMs: p.timeoutMs, chunk: chunk, chunks: chunks))
     try:
       return await callLlmChat(p.model, p.baseUrl, p.apiKeyEnv,
-        buildTranslateSystemPrompt(), userContent, p.timeoutMs, p.reasoningEffort)
+        buildTranslateSystemPrompt(), userContent, p.timeoutMs, p.reasoningEffort, extraBody = p.extraBody)
     except CatchableError as e:
       let msg = cleanErrMsg(e.msg)
       echo "[xtime] translate ", chunk, "/", chunks, ": ", p.name, " (", p.model, ") failed: ", msg

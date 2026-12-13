@@ -161,7 +161,7 @@ proc chat(systemPrompt, userContent: string): Future[JsonNode] {.async.} =
   for p in recOpts.providers:
     try:
       return await callLlmChat(p.model, p.baseUrl, p.apiKeyEnv,
-        systemPrompt, userContent, p.timeoutMs, p.reasoningEffort)
+        systemPrompt, userContent, p.timeoutMs, p.reasoningEffort, extraBody = p.extraBody)
     except CatchableError as e:
       let msg = cleanError(e.msg)
       echo "[xtime] recommend: ", p.name, " (", p.model, ") failed: ", msg

@@ -66,7 +66,7 @@ proc chat(userContent: string): Future[JsonNode] {.async.} =
   for p in trOpts.providers:
     try:
       return await callLlmChat(p.model, p.baseUrl, p.apiKeyEnv,
-        translatePrompt, userContent, p.timeoutMs, p.reasoningEffort)
+        translatePrompt, userContent, p.timeoutMs, p.reasoningEffort, extraBody = p.extraBody)
     except CatchableError as e:
       let msg = cleanError(e.msg)
       echo "[xtime] translate: ", p.name, " (", p.model, ") failed: ", msg

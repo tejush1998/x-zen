@@ -10,6 +10,8 @@ type
     noise*: bool
     lang*: string
     summary*: string
+    form*: string            # what the tweet gives the reader: how_to, mechanism, data, news, launch, opinion, social
+    relevant*: Option[bool]  # touches the interests in the fold config; none when none are set
 
   Tweet* = ref object
     id*: string
@@ -34,6 +36,8 @@ type
     summary*: string
     confidence*: Option[float]
     noise*: bool
+    form*: string            # see Assignment.form; "" until classified with it
+    relevant*: Option[bool]
 
   TopicRow* = object
     topic*: string
@@ -104,7 +108,7 @@ proc rowToTweet(r: Row): Tweet =
 
 proc tweetFromRowWithExtras(r: Row): Tweet =
   result = rowToTweet(r)
-  # joined queries append: confidence, noise, lang, translation, summary
+  # joined queries append: confidence, noise, lang, translation, summary, form, relevant
   let n = r.len
   if n > 17 and r[17].len > 0:
     try: result.confidence = some(parseFloat(r[17]))
@@ -113,6 +117,8 @@ proc tweetFromRowWithExtras(r: Row): Tweet =
   if n > 19: result.lang = r[19]
   if n > 20: result.translation = r[20]
   if n > 21: result.summary = r[21]
+  if n > 22: result.form = r[22]
+  if n > 23 and r[23].len > 0: result.relevant = some(r[23] == "1")
 
 const tweetCols* = "id, text, author_id, author_name, author_username, created_at, " &
   "like_count, retweet_count, reply_count, view_count, links, media, promoted, " &
@@ -167,6 +173,17 @@ proc openStore*(path = "feed.db"): XStore =
     summary TEXT NOT NULL,
     created_at TEXT
   )""")
+  db.exec(sql"""CREATE TABLE IF NOT EXISTS tweet_reasons (
+    tweet_id TEXT PRIMARY KEY,
+    result TEXT NOT NULL,
+    created_at TEXT
+  )""")
+  db.exec(sql"""CREATE TABLE IF NOT EXISTS day_events (
+    day TEXT PRIMARY KEY,
+    events TEXT NOT NULL,
+    tweet_count INTEGER DEFAULT 0,
+    created_at TEXT
+  )""")
   db.exec(sql"""CREATE TABLE IF NOT EXISTS translations (
     key TEXT PRIMARY KEY,
     source TEXT NOT NULL,
@@ -187,6 +204,8 @@ proc openStore*(path = "feed.db"): XStore =
   addCol("lang", "lang TEXT")
   addCol("translation", "translation TEXT")
   addCol("summary", "summary TEXT")
+  addCol("form", "form TEXT")
+  addCol("relevant", "relevant INTEGER")
 
   # legacy batch backfill (epoch ms of fetched_at, fallback created_at)
   db.exec(sql"""UPDATE tweets SET batch = CAST(CAST(strftime('%s', fetched_at) AS INTEGER) * 1000 AS TEXT)
@@ -211,6 +230,15 @@ proc setUserSummary*(store: XStore, username: string, summary: string) =
     esc(username) & ", " & esc(summary) & ", " & esc(nowIso()) & ")" &
     " ON CONFLICT(username) DO UPDATE SET summary = excluded.summary, created_at = excluded.created_at"))
 
+proc getTweetReasons*(store: XStore, tweetId: string): string =
+  ## A finished "Why they think this" result as /api/reasons returns it, or "".
+  store.db.getValue(sql("SELECT result FROM tweet_reasons WHERE tweet_id = " & esc(tweetId)))
+
+proc setTweetReasons*(store: XStore, tweetId: string, result: string) =
+  store.db.exec(sql("INSERT INTO tweet_reasons (tweet_id, result, created_at) VALUES (" &
+    esc(tweetId) & ", " & esc(result) & ", " & esc(nowIso()) & ")" &
+    " ON CONFLICT(tweet_id) DO UPDATE SET result = excluded.result, created_at = excluded.created_at"))
+
 proc getTranslations*(store: XStore, keys: seq[string]): Table[string, CachedTranslation] =
   ## Cached page translations by key (tweet id or "bio:<user id>").
   if keys.len == 0: return
@@ -232,7 +260,7 @@ proc getMetaInt*(store: XStore, key: string): Option[int64] =
 
 proc getTweetById*(store: XStore, id: string): Tweet =
   let rows = store.db.getAllRows(sql(
-    "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary FROM tweets WHERE id = " & esc(id)))
+    "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary, form, relevant FROM tweets WHERE id = " & esc(id)))
   if rows.len == 0: return nil
   tweetFromRowWithExtras(rows[0])
 
@@ -275,7 +303,7 @@ proc getUnassignedTweetIds*(store: XStore, ids: seq[string]): seq[string] =
     i += 500
 
 proc getUnassignedTweets*(store: XStore, limit = 500, batch = ""): seq[Tweet] =
-  var q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary FROM tweets " &
+  var q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary, form, relevant FROM tweets " &
     "WHERE id NOT IN (SELECT tweet_id FROM tweet_topics)"
   if batch.len > 0:
     q.add " AND batch = " & esc(batch)
@@ -296,10 +324,19 @@ proc setTweetTranslations*(store: XStore, entries: seq[(string, string)]) =
     if translation.len == 0: continue
     store.db.exec(sql("UPDATE tweets SET translation = " & esc(translation) & " WHERE id = " & esc(id)))
 
+proc setTweetForms*(store: XStore, assignments: seq[Assignment]) =
+  ## What each tweet gives the reader and whether it touches their interests (the fold rules).
+  for a in assignments:
+    if a.form.len == 0: continue
+    let relevant = if a.relevant.isSome: (if a.relevant.get: "1" else: "0") else: "NULL"
+    store.db.exec(sql("UPDATE tweets SET form = " & esc(a.form) & ", relevant = " & relevant &
+      " WHERE id = " & esc(a.tweetId)))
+
 proc setTweetSummaries*(store: XStore, entries: seq[(string, string)]) =
+  ## "" clears the gist: classification left it out because the tweet says it plainly.
   for (id, summary) in entries:
-    if summary.len == 0: continue
-    store.db.exec(sql("UPDATE tweets SET summary = " & esc(summary) & " WHERE id = " & esc(id)))
+    let val = if summary.len == 0: "NULL" else: esc(summary)
+    store.db.exec(sql("UPDATE tweets SET summary = " & val & " WHERE id = " & esc(id)))
 
 proc getNeedsTranslation*(store: XStore, ids: seq[string]): seq[Tweet] =
   if ids.len == 0: return @[]
@@ -307,7 +344,7 @@ proc getNeedsTranslation*(store: XStore, ids: seq[string]): seq[Tweet] =
   while i < ids.len:
     let chunk = ids[i ..< min(i + 500, ids.len)]
     let parts = chunk.mapIt(esc(it))
-    let q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary FROM tweets WHERE id IN (" &
+    let q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary, form, relevant FROM tweets WHERE id IN (" &
       parts.join(",") & ")" &
       " AND lang IS NOT NULL AND lang NOT IN ('en','eng') AND (translation IS NULL OR translation = '')"
     for row in store.db.getAllRows(sql(q)):
@@ -341,7 +378,7 @@ proc countAssignedTweets*(store: XStore, batch = ""): int =
     store.db.getValue(sql"SELECT COUNT(DISTINCT tweet_id) FROM tweet_topics").parseInt
 
 proc getLikedTweets*(store: XStore, batch = ""): seq[Tweet] =
-  var q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary FROM tweets WHERE liked = 1"
+  var q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary, form, relevant FROM tweets WHERE liked = 1"
   if batch.len > 0:
     q.add " AND batch = " & esc(batch)
   q.add " ORDER BY COALESCE(created_at, fetched_at) DESC"
@@ -363,7 +400,7 @@ proc getLikedTopicsView*(store: XStore, includeNoise: bool, batch = ""): seq[Top
 
 proc getLikedTweetsByTopic*(store: XStore, topic: string, limit = 100,
     includeNoise = false, batch = ""): seq[Tweet] =
-  var q = "SELECT " & twTweetCols & ", tt.confidence, tt.noise, tw.lang, tw.translation, tw.summary FROM tweets tw" &
+  var q = "SELECT " & twTweetCols & ", tt.confidence, tt.noise, tw.lang, tw.translation, tw.summary, tw.form, tw.relevant FROM tweets tw" &
     " JOIN tweet_topics tt ON tt.tweet_id = tw.id" &
     " JOIN topics t ON t.id = tt.topic_id AND tw.liked = 1 WHERE t.name = " & esc(topic)
   if not includeNoise:
@@ -397,7 +434,7 @@ proc clearTopicAssignments*(store: XStore, ids: seq[string]) =
     i += 500
 
 proc getStoredTweets*(store: XStore, limit = 500, batch = ""): seq[Tweet] =
-  var q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary FROM tweets"
+  var q = "SELECT " & tweetCols & ", NULL, 0, lang, translation, summary, form, relevant FROM tweets"
   if batch.len > 0:
     q.add " WHERE batch = " & esc(batch)
   q.add " ORDER BY COALESCE(created_at, fetched_at) DESC, fetched_at DESC LIMIT " & $limit
@@ -459,7 +496,7 @@ proc getTopicsView*(store: XStore, includeNoise: bool, batch = ""): seq[TopicRow
 
 proc getTweetsByTopic*(store: XStore, topic: string, limit = 20,
     includeNoise = false, batch = ""): seq[Tweet] =
-  var q = "SELECT " & twTweetCols & ", tt.confidence, tt.noise, tw.lang, tw.translation, tw.summary FROM tweets tw" &
+  var q = "SELECT " & twTweetCols & ", tt.confidence, tt.noise, tw.lang, tw.translation, tw.summary, tw.form, tw.relevant FROM tweets tw" &
     " JOIN tweet_topics tt ON tt.tweet_id = tw.id" &
     " JOIN topics t ON t.id = tt.topic_id WHERE t.name = " & esc(topic)
   if not includeNoise:
@@ -469,3 +506,79 @@ proc getTweetsByTopic*(store: XStore, topic: string, limit = 20,
   q.add " ORDER BY COALESCE(tw.created_at, tw.fetched_at) DESC, tw.fetched_at DESC LIMIT " & $limit
   for row in store.db.getAllRows(sql(q)):
     result.add tweetFromRowWithExtras(row)
+
+# ---------------------------------------------------------------- days
+
+proc dayKey*(date: DateTime): string =
+  ## The local calendar day, e.g. "2026-12-06"; scrape limits and events go by it.
+  date.format("yyyy-MM-dd")
+
+proc dayRangeMs(day: string): (int64, int64) =
+  ## First and last epoch ms of a local day key.
+  let start = parse(day, "yyyy-MM-dd", local())
+  let startMs = toTime(start).toUnix * 1000
+  (startMs, startMs + 86_399_999)
+
+proc batchDay*(batch: string): string =
+  ## The local day a batch (epoch ms) was scraped on, or "" for a bad id.
+  let ms = toIntSafe(batch, -1)
+  if ms < 0: return ""
+  dayKey(fromUnix(ms div 1000).local())
+
+proc scrapesOnDay*(store: XStore, day: string): int =
+  toIntSafe(store.getMeta("scrapes." & day))
+
+proc countScrape*(store: XStore, day: string) =
+  store.setMeta("scrapes." & day, $(store.scrapesOnDay(day) + 1))
+
+proc getTweetsOnDay*(store: XStore, day: string, limit = 500): seq[Tweet] =
+  ## Tweets from the day's batches, newest first, with their topic's noise flag.
+  let (startMs, endMs) = dayRangeMs(day)
+  let q = "SELECT " & twTweetCols & ", tt.confidence, tt.noise, tw.lang, tw.translation, tw.summary, tw.form, tw.relevant FROM tweets tw" &
+    " LEFT JOIN tweet_topics tt ON tt.tweet_id = tw.id" &
+    " WHERE tw.batch IS NOT NULL AND tw.batch != ''" &
+    " AND CAST(tw.batch AS INTEGER) BETWEEN " & $startMs & " AND " & $endMs &
+    " ORDER BY COALESCE(tw.created_at, tw.fetched_at) DESC, tw.fetched_at DESC LIMIT " & $limit
+  var seen = initHashSet[string]()
+  for row in store.db.getAllRows(sql(q)):
+    let tw = tweetFromRowWithExtras(row)
+    if seen.containsOrIncl(tw.id): continue
+    result.add tw
+
+proc getDayEvents*(store: XStore, day: string): Option[tuple[events: JsonNode, tweetCount: int, createdAt: string]] =
+  ## The events stored for a day, or none if it hasn't been looked at yet.
+  let rows = store.db.getAllRows(sql(
+    "SELECT events, tweet_count, created_at FROM day_events WHERE day = " & esc(day)))
+  if rows.len == 0: return none(tuple[events: JsonNode, tweetCount: int, createdAt: string])
+  var events = newJArray()
+  try: events = parseJson(rows[0][0])
+  except CatchableError: discard
+  some((events: events, tweetCount: toIntSafe(rows[0][1]), createdAt: rows[0][2]))
+
+proc getCreatedTimes*(store: XStore, ids: seq[string]): Table[string, string] =
+  ## Each tweet's created_at (fetched_at when it has none), for ordering tweets across days.
+  var i = 0
+  while i < ids.len:
+    let chunk = ids[i ..< min(i + 500, ids.len)]
+    let q = "SELECT id, COALESCE(created_at, fetched_at) FROM tweets WHERE id IN (" &
+      chunk.mapIt(esc(it)).join(",") & ")"
+    for row in store.db.getAllRows(sql(q)):
+      result[row[0]] = row[1]
+    i += 500
+
+proc getRecentEvents*(store: XStore, day: string, days: int): seq[tuple[day: string, events: JsonNode]] =
+  ## The stored events of the `days` days before `day` (not `day` itself), oldest first.
+  let rows = store.db.getAllRows(sql(
+    "SELECT day, events FROM day_events WHERE day < " & esc(day) &
+    " ORDER BY day DESC LIMIT " & $days))
+  for i in countdown(rows.high, 0):
+    var events = newJArray()
+    try: events = parseJson(rows[i][1])
+    except CatchableError: discard
+    result.add (day: rows[i][0], events: events)
+
+proc setDayEvents*(store: XStore, day: string, events: JsonNode, tweetCount: int) =
+  store.db.exec(sql("INSERT INTO day_events (day, events, tweet_count, created_at) VALUES (" &
+    esc(day) & ", " & esc($events) & ", " & $tweetCount & ", " & esc(nowIso()) & ")" &
+    " ON CONFLICT(day) DO UPDATE SET events = excluded.events," &
+    " tweet_count = excluded.tweet_count, created_at = excluded.created_at"))

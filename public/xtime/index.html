@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>X Zen</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="style.css?v=12" />
+  <link rel="stylesheet" href="style.css?v=18" />
   <link rel="stylesheet" href="themes.css?v=1" />
 </head>
 <body>
@@ -17,7 +17,11 @@
       <div class="people-menu" id="peopleMenu" role="listbox" hidden></div>
     </form>
     <div class="controls">
-      <select id="batch" title="Scrape batch" aria-label="Scrape batch"></select>
+      <div class="batch-nav" id="batchNav">
+        <button type="button" id="olderBatch" class="nav-btn" aria-label="Older batch">&lsaquo;</button>
+        <span id="batchLabel" class="batch-label"></span>
+        <button type="button" id="newerBatch" class="nav-btn" aria-label="Newer batch">&rsaquo;</button>
+      </div>
       <button id="shareBtn" class="btn" type="button" disabled>Share</button>
       <button id="scrape" class="btn btn-primary">Scrape</button>
       <details class="labs" id="labs">
@@ -50,6 +54,7 @@
       <div class="sa-text"><b class="sa-phase"></b><span class="sa-detail"></span></div>
     </section>
     <section class="topic-list" id="topicList"></section>
+    <section class="topic-list" id="eventList" hidden></section>
   </main>
 
   <div class="toast" id="toast" hidden></div>
@@ -76,7 +81,7 @@
       <button type="button" class="btn btn-primary" data-act="copy">Copy image</button>
     </div>
   </dialog>
-  <script src="zen.js?v=8"></script>
-  <script src="app.js?v=10"></script>
+  <script src="zen.js?v=9"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

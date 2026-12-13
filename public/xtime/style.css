@@ -37,7 +37,7 @@ h1 { font-size: 18px; font-weight: 700; }
 
 .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
-#batch, #theme {
+#theme {
   background: var(--panel-2);
   color: var(--text);
   border: 1px solid var(--border);
@@ -47,7 +47,7 @@ h1 { font-size: 18px; font-weight: 700; }
   max-width: 260px;
   cursor: pointer;
 }
-#batch:hover, #theme:hover { filter: brightness(1.2); }
+#theme:hover { filter: brightness(1.2); }
 
 .btn {
   background: var(--panel-2);
@@ -222,6 +222,24 @@ main { max-width: 860px; margin: 0 auto; padding: 24px; }
 .topic-body { display: none; border-top: 1px solid var(--border); }
 .topic.open .topic-body { display: block; }
 
+/* Tweets you rarely open, under a "+N more …" line at the end of their topic */
+.fold { border-top: 1px solid rgba(45, 53, 66, 0.5); }
+.fold-line {
+  display: block;
+  width: 100%;
+  padding: 10px 16px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.fold-line:hover { color: var(--accent); }
+.fold.open .fold-line { color: var(--accent); }
+.fold-tweets .tweet { opacity: 0.85; }
+
 .tweet {
   display: flex;
   gap: 12px;
@@ -270,6 +288,12 @@ main { max-width: 860px; margin: 0 auto; padding: 24px; }
 .tweet-meta b { color: var(--accent); font-weight: 600; }
 
 .tweet.noise .tweet-meta { color: var(--noise); }
+
+.tweet-gist { font-size: 13px; font-weight: 500; line-height: 1.4; margin: 0 0 4px; }
+.tweet.noise .tweet-gist { color: var(--noise); }
+/* with a gist above it, the tweet itself is the detail: two lines until clicked */
+.tweet-gist + .tweet-text { -webkit-line-clamp: 2; color: var(--muted); }
+.tweet-gist + .tweet-text.expanded { color: inherit; }
 
 .tweet-text {
   font-size: 12px;
@@ -517,7 +541,6 @@ main { max-width: 860px; margin: 0 auto; padding: 24px; }
 }
 /* 32px controls so they fit the 50px bar */
 .topbar .btn { height: 32px; padding: 0 14px; display: inline-flex; align-items: center; }
-.topbar #batch { height: 32px; padding: 0 8px; }
 .topbar .people-search input { height: 32px; padding: 0 12px; }
 .topbar h1 { font-size: 16px; white-space: nowrap; }
 .topbar .controls { gap: 8px; }
@@ -603,3 +626,42 @@ body.scraping .scrape-anim { margin: 8vh auto 0; max-width: 760px; }
 body.scraping .scrape-anim canvas { height: 260px; }
 body.scraping .scrape-anim .sa-text { justify-content: center; padding: 14px 16px 16px; }
 body.scraping .scrape-anim .sa-phase { font-size: 17px; }
+
+/* Topics / Events tabs */
+.tabs { display: flex; gap: 4px; margin-bottom: 14px; max-width: 75%; border-bottom: 1px solid var(--border); }
+.tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 12px 8px;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.tab .tab-count { color: var(--muted); font-weight: 400; margin-left: 4px; }
+
+/* An event: headline, one-line summary, then its tweets when opened */
+.event-summary { color: var(--muted); font-size: 13px; padding: 0 16px 12px 36px; margin-top: -6px; cursor: pointer; }
+.events-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
+.events-foot .btn { font-size: 12px; padding: 4px 10px; }
+.empty .btn { margin-top: 12px; }
+body.scraping .tabs, body.scraping #eventList { display: none !important; }
+@media (max-width: 760px) { .tabs { max-width: none; } }
+.stats[hidden], .topic-list[hidden] { display: none; }
+
+/* ‹ batch date › in the top bar */
+.batch-nav { display: flex; align-items: center; gap: 2px; }
+.batch-label { font-size: 13px; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 92px; text-align: center; cursor: default; }
+.nav-btn {
+  width: 16px; height: 28px; flex: none; padding: 0;
+  border: none; background: none; color: var(--muted);
+  font-size: 16px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.nav-btn:hover:not(:disabled) { color: var(--text); }
+.nav-btn:disabled { opacity: 0.3; cursor: default; }
+.nav-btn[hidden] { display: none; }

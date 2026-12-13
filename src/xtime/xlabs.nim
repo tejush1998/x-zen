@@ -5,6 +5,9 @@
 
 var
   summaryOn* = true        # the ✦ summary button on profiles
+  reasonsOn* = true        # the "Why they think this" panel on tweet pages
   feedTranslateOn* = true  # scrapes translate non-English feed tweets
   pageTranslateOn* = true  # profile/tweet pages translate automatically (off: a Translate link per tweet)
   classifyOn* = true       # scrapes sort new tweets into topics and noise
+  eventsOn* = false        # scrapes look for events several tweets mention; off and out of the dashboard,
+                           # since the per-tweet gist (classification) took its place

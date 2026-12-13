@@ -5,6 +5,8 @@
   "maxTopics": 20,
   // Pages of your For You timeline per scrape, about 20 tweets each.
   "pages": 3,
+  // Scrapes allowed per day (the server's local day). 0 means no limit.
+  "scrapesPerDay": 1,
   // Translate non-English tweets to English.
   "translate": true,
 
@@ -15,6 +17,8 @@
 
   // OpenAI-compatible endpoints. apiKeyEnv names the .env variable that holds the key.
   // Optional per provider: timeoutMs (default 60000) and reasoningEffort (e.g. "low").
+  // extraBody: a JSON object merged into every request, for provider-specific
+  // fields such as OpenRouter's "provider": {"order": [...]} routing.
   "providers": {
     "openrouter": {
       "model": "z-ai/glm-5.3-flash",
@@ -31,10 +35,30 @@
     "days": 14        // how far before the viewed tweet the searches look
   },
 
+  // Labs → Why they think this, on tweet pages
+  "reasons": {
+    "replySample": 15, // replies read for the pushback and the counter-arguments
+    "searches": 4,     // searches over the author's own posts (1-8); one more if one finds nothing
+    "picks": 8,        // most of the author's tweets shown
+    "days": 180,       // how far before the viewed tweet the searches look
+    "timelinePages": 3 // pages of the author's latest posts and replies read too, ~20 each
+  },
+
   // The ✦ summary on profiles
   "summary": {
     "days": 14,       // how many days of posts it reads
     "maxTweets": 100, // the most posts it reads
     "maxPages": 10    // Replies-tab pages it fetches, about 20 posts each
+  },
+
+  // Folds: tweets tucked under a "+N more" line at the end of their topic, one
+  // click away. Leave the section out and nothing folds.
+  "fold": {
+    "takes": 0,          // event pile-on folding; needs the Events pass, which is off (0: off)
+    "langs": [],         // explainers and opinion in these languages fold, e.g. ["zh"]
+    "otherHowTo": false, // how-tos that don't touch your interests fold
+    // What matters to you. Classification marks each tweet relevant or not; relevant
+    // how-tos, launches and data never fold as "more takes". otherHowTo needs it.
+    "interests": ""
   }
 }

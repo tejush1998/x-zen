@@ -1,0 +1,308 @@
+/* x-time: "Why they think this" panel under the main tweet (filled by /js/reasons.js).
+   Kept out of the Sass build; uses the theme variables so every theme works. */
+
+.reasons-panel {
+  margin: 8px 0;
+}
+
+.reasons-panel[hidden],
+.reasons-panel [hidden] {
+  display: none;
+}
+
+/* the "⋯" button and its menu, after the date at the top right of the main tweet */
+.main-tweet .tweet-date {
+  align-items: center;
+}
+
+.reasons-menu-wrap {
+  /* .tweet-body turns pointer events off for everything inside it */
+  pointer-events: auto;
+  position: relative;
+  z-index: 2;
+  margin-left: 6px;
+}
+
+.reasons-trigger {
+  position: relative;
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  color: var(--fg_faded);
+  border: none;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.reasons-trigger:hover,
+.reasons-trigger.open {
+  background-color: var(--bg_hover);
+  color: var(--accent);
+}
+
+/* a stored result is waiting: a dot on the button */
+.reasons-trigger.ready::after,
+.reasons-trigger.running::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--accent);
+}
+
+.reasons-trigger.running::after {
+  animation: reasons-pulse 1s ease-in-out infinite;
+}
+
+.reasons-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 230px;
+  padding: 4px 0;
+  background-color: var(--bg_panel);
+  border: 1px solid var(--border_grey);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.reasons-menu[hidden] {
+  display: none;
+}
+
+.reasons-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--fg_color);
+  border: none;
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.reasons-menu-item:hover {
+  background-color: var(--bg_hover);
+}
+
+.reasons-menu-hint {
+  color: var(--fg_faded);
+  font-size: 12px;
+}
+
+.reasons-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background-color: var(--bg_panel);
+  border-bottom: 1px solid var(--border_grey);
+  color: var(--fg_color);
+  font-weight: bold;
+}
+
+.reasons-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.reasons-refresh {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent_border);
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.reasons-refresh:hover {
+  background-color: var(--bg_hover);
+}
+
+.reasons-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.reasons-body {
+  background-color: var(--bg_panel);
+}
+
+.reasons-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  color: var(--fg_faded);
+  font-size: 14px;
+}
+
+.reasons-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reasons-step.running {
+  color: var(--fg_color);
+}
+
+.reasons-step.error {
+  color: #e0245e;
+}
+
+.reasons-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background-color: var(--border_grey);
+}
+
+.reasons-step.done .reasons-dot,
+.reasons-step.running .reasons-dot {
+  background-color: var(--accent);
+}
+
+.reasons-step.running .reasons-dot {
+  animation: reasons-pulse 1s ease-in-out infinite;
+}
+
+.reasons-step.error .reasons-dot {
+  background-color: #e0245e;
+}
+
+@keyframes reasons-pulse {
+  50% { opacity: 0.3; }
+}
+
+.reasons-step-note {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.reasons-claim,
+.reasons-challenge,
+.reasons-test,
+.reasons-empty,
+.reasons-error {
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--fg_color);
+}
+
+.reasons-challenge {
+  color: var(--fg_faded);
+  padding-top: 0;
+}
+
+.reasons-empty {
+  color: var(--fg_faded);
+}
+
+.reasons-error {
+  color: #e0245e;
+}
+
+.reasons-section {
+  padding: 12px 12px 4px;
+  border-top: 1px solid var(--border_grey);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.reasons-section.against {
+  color: #e0245e;
+}
+
+.reasons-pick {
+  padding: 10px 12px;
+}
+
+.reasons-pick + .reasons-pick {
+  border-top: 1px solid var(--border_grey);
+}
+
+.reasons-note {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--fg_color);
+}
+
+.reasons-link {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.reasons-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--border_grey);
+  border-radius: 3px;
+  font-size: 11px;
+}
+
+.reasons-tweet .timeline-item {
+  border-bottom: none;
+}
+
+.reasons-searches {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border_grey);
+  font-size: 13px;
+  color: var(--fg_faded);
+}
+
+.reasons-searches summary {
+  cursor: pointer;
+}
+
+.reasons-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 0;
+}
+
+.reasons-search-label {
+  color: var(--fg_color);
+}
+
+.reasons-search-query {
+  color: var(--accent);
+}
+
+.reasons-search-meta {
+  margin-left: auto;
+}
+
+.reasons-search-meta.error {
+  color: #e0245e;
+}
+
+.reasons-meta {
+  padding-top: 6px;
+}
+
+.reasons-subjects {
+  padding: 6px 0 2px;
+}

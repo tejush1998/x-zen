@@ -7,6 +7,7 @@ import router_utils
 import ".."/[types, formatters, api]
 import ../views/[general, status]
 import ../xtime/xrecommend
+from ../xtime/xlabs import reasonsOn
 
 export uri, sequtils, options, sugar
 export router_utils
@@ -81,9 +82,11 @@ proc createStatusRouter*(cfg: Config) =
         let openReplies = @"sort".len > 0 or getCursor().len > 0
         html = renderRecommendLayout(
           renderConversation(conv, prefs, getPath() & "#m", sort,
-                             collapseReplies = true, openReplies = openReplies), id)
+                             collapseReplies = true, openReplies = openReplies,
+                             reasonsPanel = reasonsOn), id)
       else:
-        html = renderConversation(conv, prefs, getPath() & "#m", sort)
+        html = renderConversation(conv, prefs, getPath() & "#m", sort,
+                                  reasonsPanel = reasonsOn)
       resp renderMain(html, request, cfg, prefs, title, desc, ogTitle,
                       images=images, video=video, oembed=oembedUrl)
 

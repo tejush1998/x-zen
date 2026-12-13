@@ -1,12 +1,12 @@
 # x-time jester router: UI + API (replaces server.js; CORS hack removed)
-import std/[json, strutils, asyncdispatch, options, os, algorithm]
+import std/[json, strutils, asyncdispatch, options, os, algorithm, times]
 import jester
-import xconfig, xstore, xscraper, xstatus, xengine, xjobs, xrecommend, xpeople, xsummary, xtranslate, xlabs
+import xconfig, xstore, xscraper, xstatus, xengine, xjobs, xrecommend, xreasons, xpeople, xsummary, xtranslate, xlabs, xevents
 import ../routes/router_utils
 
 # Re-export what nitter.nim needs, but NOT xstore.Tweet / Assignment
 # (clashes with types.Tweet inside jester's routes macro expansion).
-export xconfig, xjobs, xengine, xscraper, xstatus, xrecommend, xpeople, xsummary, xtranslate, xlabs
+export xconfig, xjobs, xengine, xscraper, xstatus, xrecommend, xreasons, xpeople, xsummary, xtranslate, xlabs, xevents
 export xstore except Tweet, Assignment
 
 var
@@ -16,13 +16,16 @@ var
 const recommendMetaKey* = "experiment.recommend"
 
 # Labs switches other than recommend: JSON name -> meta key, kept in xlabs
-const labsSwitches* = ["summary", "feedTranslate", "pageTranslate", "classify"]
+# ("events" is left out: the Events tab is gone, so a saved "on" must not bring it back)
+const labsSwitches* = ["summary", "reasons", "feedTranslate", "pageTranslate", "classify"]
 
 proc labsFlag*(name: string): ptr bool =
   case name
   of "summary": addr summaryOn
+  of "reasons": addr reasonsOn
   of "feedTranslate": addr feedTranslateOn
   of "pageTranslate": addr pageTranslateOn
+  of "events": addr eventsOn
   else: addr classifyOn
 
 proc loadLabs(store: XStore) =
@@ -51,6 +54,7 @@ proc createXTimeRouter*(store: XStore, conf: XTimeConf, cfg: Config) =
   xtimeStore = store
   xtimeConf = conf
   initRecommend(conf.recommend, store.getMeta(recommendMetaKey) == "1")
+  initReasons(conf.reasons, store)
   initSummary(conf.summary, store)
   initTranslate(conf.translate, store)
   loadLabs(store)
@@ -95,6 +99,13 @@ proc createXTimeRouter*(store: XStore, conf: XTimeConf, cfg: Config) =
             "error": "Another job is already running",
             "active": jobToJson(activeJob)
           }
+        elif scrapesLeftToday(xtimeStore, xtimeConf) == 0:
+          let n = xtimeConf.scrapesPerDay
+          resp Http429, @[("Content-Type", "application/json")], $ %*{
+            "error": "You've had today's " & (if n == 1: "scrape" else: $n & " scrapes") &
+              ". The next one is allowed tomorrow (\"scrapesPerDay\" in xtime.config.jsonc).",
+            "limit": n
+          }
         elif remaining.isSome:
           resp Http429, @[("Content-Type", "application/json")], $ %*{
             "error": "Poll too soon; last poll " & $xtimeConf.minPollIntervalSec &
@@ -108,6 +119,40 @@ proc createXTimeRouter*(store: XStore, conf: XTimeConf, cfg: Config) =
                             else: xtimeConf.pages
           let job = startJob("scrape", "scrape") do() -> Future[JsonNode] {.async.}:
             await scrapePoll(xtimeStore, xtimeConf, scrapeCount, scrapePages, "scrape")
+          resp Http202, @[("Content-Type", "application/json")], $ %*{"jobId": job.id}
+      except JobBusyError as e:
+        resp Http409, @[("Content-Type", "application/json")], $ %*{
+          "error": e.msg, "active": e.activeId
+        }
+      except CatchableError as e:
+        resp Http500, @[("Content-Type", "application/json")], $ %*{"error": e.msg}
+
+    get "/api/events":
+      # The Events tab: the events of the day the batch was scraped on (the
+      # latest batch's day without one, today when there are no batches).
+      var day = batchDay(@"batch")
+      if day.len == 0: day = batchDay(xtimeStore.getLatestBatch())
+      if day.len == 0: day = dayKey(now())
+      var res = dayEventsJson(xtimeStore, day, tweetsJson)
+      res["enabled"] = %eventsOn
+      respJson res
+
+    post "/api/events":
+      # Looks for the day's events again (the Events tab's button).
+      try:
+        var body = newJObject()
+        try:
+          if request.body.len > 0: body = parseJson(request.body)
+        except: discard
+        var day = batchDay(body{"batch"}.getStr(""))
+        if day.len == 0: day = batchDay(xtimeStore.getLatestBatch())
+        if day.len == 0:
+          resp Http400, @[("Content-Type", "application/json")], $ %*{
+            "error": "No tweets yet. Run a scrape first."
+          }
+        else:
+          let job = startJob("events", "events") do() -> Future[JsonNode] {.async.}:
+            await findEventsJob(xtimeStore, xtimeConf, day)
           resp Http202, @[("Content-Type", "application/json")], $ %*{"jobId": job.id}
       except JobBusyError as e:
         resp Http409, @[("Content-Type", "application/json")], $ %*{
@@ -242,6 +287,20 @@ proc createXTimeRouter*(store: XStore, conf: XTimeConf, cfg: Config) =
           respJson %*{"status": "idle"}
         else:
           respJson recommendJson(run, requestPrefs(), @"path")
+
+    get "/api/reasons":
+      # Polled by /js/reasons.js on tweet pages. Without start=1 or refresh=1
+      # it only reports an existing run ("idle" when there is none).
+      let id = @"id"
+      if id.len == 0 or id.len > 19 or not id.allCharsInSet(Digits):
+        resp Http400, @[("Content-Type", "application/json")], $ %*{"error": "id is required"}
+      elif not reasonsOn:
+        resp Http409, @[("Content-Type", "application/json")], $ %*{
+          "error": "\"Why they think this\" is turned off (dashboard → Settings)", "disabled": true
+        }
+      else:
+        respJson reasonsResponse(id, start = @"start" == "1", refresh = @"refresh" == "1",
+                                 requestPrefs(), @"path")
 
     get "/api/summary":
       # Polled by /js/summary.js from a profile's ✦ button; starts a run if

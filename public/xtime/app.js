@@ -7,6 +7,8 @@ const state = {
   busy: false,
   batch: null, // null = latest batch
   currentBatch: null,
+  scrapesLeft: -1, // -1: no daily limit
+  tab: "topics",
   _lastActive: null,
 };
 
@@ -97,6 +99,9 @@ function tweetEl(t) {
   }
   body.appendChild(meta);
 
+  // The one-line gist classification wrote: what the tweet claims and why.
+  if (t.summary) body.appendChild(el("p", "tweet-gist", t.summary));
+
   const text = document.createElement("p");
   text.className = "tweet-text";
   const translation = t.translation || null;
@@ -173,6 +178,21 @@ function stripUrl(url) {
   }
 }
 
+function foldEl(why, tweets) {
+  const box = el("div", "fold");
+  const line = el("button", "fold-line", `+${tweets.length} ${why}`);
+  line.type = "button";
+  const list = el("div", "fold-tweets");
+  list.hidden = true;
+  line.addEventListener("click", () => {
+    if (!list.childElementCount) for (const tw of tweets) list.appendChild(tweetEl(tw));
+    list.hidden = !list.hidden;
+    box.classList.toggle("open", !list.hidden);
+  });
+  box.append(line, list);
+  return box;
+}
+
 function topicEl(t) {
   const box = document.createElement("section");
   box.className = "topic";
@@ -193,7 +213,17 @@ function topicEl(t) {
 
   const body = document.createElement("div");
   body.className = "topic-body";
-  for (const tw of t.tweets) body.appendChild(tweetEl(tw));
+  // Tweets with a "fold" reason go under one "+N more …" line per reason, after the rest.
+  const folds = new Map();
+  for (const tw of t.tweets) {
+    if (tw.fold) {
+      if (!folds.has(tw.fold)) folds.set(tw.fold, []);
+      folds.get(tw.fold).push(tw);
+    } else {
+      body.appendChild(tweetEl(tw));
+    }
+  }
+  for (const [why, tweets] of folds) body.appendChild(foldEl(why, tweets));
 
   head.addEventListener("click", () => {
     box.classList.toggle("open");
@@ -213,26 +243,31 @@ function fmtBatch(id, latest) {
   return `${d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`;
 }
 
+// ‹ batch date › in the top bar. snap.batches is newest first; state.batch null follows the latest.
+let batchList = [];
 function renderBatchSelect(snap) {
-  const sel = $("#batch");
-  sel.innerHTML = "";
-  const latestId = snap.batches.length ? String(snap.batches[0].id) : null;
-  const selectedId = state.batch ? String(state.batch) : null;
-
-  const latest = document.createElement("option");
-  latest.value = "";
-  latest.textContent = `Latest batch (${fmtBatch(latestId, snap.batches[0]?.latest)})`;
-  latest.selected = !selectedId || selectedId === latestId;
-  sel.appendChild(latest);
-
-  for (const b of snap.batches) {
-    if (String(b.id) === latestId) continue;
-    const o = document.createElement("option");
-    o.value = String(b.id);
-    o.textContent = `Batch ${fmtBatch(b.id, b.latest)} (${b.count})`;
-    o.selected = selectedId === String(b.id);
-    sel.appendChild(o);
+  batchList = snap.batches;
+  const at = batchList.findIndex((b) => String(b.id) === String(snap.currentBatch));
+  const cur = batchList[at];
+  const label = $("#batchLabel");
+  label.textContent = cur ? fmtBatch(cur.id, cur.latest) : "No batches yet";
+  label.title = cur ? `${at === 0 ? "Latest batch" : `Batch ${at + 1} of ${batchList.length}`} · ${cur.count} tweets` : "";
+  for (const [id, to] of [["#olderBatch", at + 1], ["#newerBatch", at - 1]]) {
+    const btn = $(id);
+    const b = at >= 0 ? batchList[to] : null;
+    btn.hidden = batchList.length < 2;
+    btn.disabled = !b;
+    btn.title = b ? `${id === "#olderBatch" ? "Older" : "Newer"} batch: ${fmtBatch(b.id, b.latest)} · ${b.count} tweets`
+      : id === "#olderBatch" ? "This is the oldest batch" : "This is the latest batch";
   }
+}
+
+function stepBatch(by) {
+  const at = batchList.findIndex((b) => String(b.id) === String(state.currentBatch));
+  const to = batchList[at + by];
+  if (at < 0 || !to) return;
+  state.batch = to.id === batchList[0].id ? null : String(to.id);
+  render().catch((err) => toast(err.message, "error"));
 }
 
 async function render() {
@@ -241,7 +276,10 @@ async function render() {
   const snap = await api(`/api/snapshot?noise=${state.noise ? 1 : 0}${batchQ}${likedQ}`);
   const { stats, rows } = snap;
   state.currentBatch = snap.currentBatch;
+  state.scrapesLeft = snap.scrapesLeft ?? -1;
+  updateScrapeBtn();
   renderBatchSelect(snap);
+  if (state.tab === "events") renderEvents().catch((err) => toast(err.message, "error"));
   Digest.setData(rows, stats, { likedOnly: state.likedOnly });
 
   $("#stats").innerHTML = "";
@@ -344,8 +382,9 @@ async function refreshStatus() {
   const bar = $("#statusBar");
   const active = st.active;
   state.busy = Boolean(active);
-  $("#scrape").disabled = state.busy;
+  updateScrapeBtn();
   $("#reclassify").disabled = state.busy;
+  document.querySelectorAll(".events-refresh").forEach((b) => (b.disabled = state.busy));
 
   if (!active) {
     const hadActive = state._lastActive;
@@ -387,7 +426,9 @@ async function pollJob(jobId) {
     return;
   }
   console.log(`[app:pollJob] job ${jobId} finished:`, job.status, job.message ?? "");
-  if (job.status === "done") {
+  if (job.status === "success" && job.kind === "events") {
+    toast(job.message || "Done", "success");
+  } else if (job.status === "done" || job.status === "success") {
     if (job.fallback || job.result?.fallbackUsed) {
       const msg = job.fallback ?? job.result?.fallbackMessage ?? "Completed via fallback";
       toast(`${msg} — ${job.result?.total ?? 0} tweets, ${job.result?.assignments?.length ?? 0} classified.`, "info", 7000);
@@ -406,11 +447,11 @@ async function runJob(kind) {
     return;
   }
   try {
-    const body = kind === "reclassify" ? { batch: state.batch ?? state.currentBatch } : {};
+    const body = kind === "scrape" ? {} : { batch: state.batch ?? state.currentBatch };
     console.log(`[app:runJob] POST /api/${kind} body=`, body);
     const { jobId } = await api(`/api/${kind}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     console.log(`[app:runJob] received jobId=${jobId} for ${kind}`);
-    toast(`${kind} running…`);
+    toast(kind === "events" ? "Looking for events…" : `${kind} running…`);
     await pollJob(jobId);
     if (kind === "scrape") state.batch = null; // jump to the fresh latest batch
     console.log(`[app:runJob] ${kind} finished, re-rendering`);
@@ -423,6 +464,102 @@ async function runJob(kind) {
   }
 }
 
+// The Scrape button, greyed out while a job runs or once today's scrapes are used up.
+function updateScrapeBtn() {
+  const btn = $("#scrape");
+  const usedUp = state.scrapesLeft === 0;
+  btn.disabled = state.busy || usedUp;
+  btn.title = usedUp
+    ? "You've had today's scrape. The next one is allowed tomorrow."
+    : state.scrapesLeft > 0 ? `${state.scrapesLeft} scrape${state.scrapesLeft === 1 ? "" : "s"} left today` : "";
+}
+
+// Tabs: Topics (the feed sorted by topic) and Events (what happened that
+// several tweets mention). The choice is remembered in localStorage.
+function showTab(tab) {
+  state.tab = tab;
+  localStorage.setItem("xtime:tab", tab);
+  document.querySelectorAll(".tab").forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  $("#topicList").hidden = tab !== "topics";
+  $("#stats").hidden = tab !== "topics";
+  $("#eventList").hidden = tab !== "events";
+  if (tab === "events") renderEvents().catch((err) => toast(err.message, "error"));
+}
+
+function eventEl(ev) {
+  const box = topicEl({ topic: ev.title, count: ev.count, tweets: ev.tweets });
+  box.querySelector(".topic-name").textContent = ev.title; // no topic-name formatting
+  const key = `open:event:${ev.title}`;
+  box.classList.toggle("open", localStorage.getItem(key) === "1");
+  const head = box.querySelector(".topic-head");
+  const fresh = head.cloneNode(true); // drop topicEl's handler, which remembers topics
+  head.replaceWith(fresh);
+  const toggle = () => {
+    box.classList.toggle("open");
+    localStorage.setItem(key, box.classList.contains("open") ? "1" : "0");
+  };
+  fresh.addEventListener("click", toggle);
+  if (ev.summary) {
+    const sum = el("div", "event-summary", ev.summary);
+    sum.addEventListener("click", toggle);
+    fresh.after(sum);
+  }
+  return box;
+}
+
+function eventsRefreshBtn(label) {
+  const btn = el("button", "btn events-refresh", label);
+  btn.type = "button";
+  btn.disabled = state.busy;
+  btn.addEventListener("click", () => runJob("events"));
+  return btn;
+}
+
+let eventsSeq = 0;
+async function renderEvents() {
+  const seq = ++eventsSeq;
+  const batch = state.batch ?? state.currentBatch;
+  const res = await api(`/api/events${batch ? `?batch=${encodeURIComponent(batch)}` : ""}`);
+  if (seq !== eventsSeq) return; // a newer render is on its way
+  const list = $("#eventList");
+  list.innerHTML = "";
+  const dayLabel = new Date(`${res.day}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  const countEl = document.querySelector('.tab[data-tab="events"] .tab-count');
+  if (countEl) countEl.remove();
+  if (res.events?.length) {
+    document.querySelector('.tab[data-tab="events"]').appendChild(el("span", "tab-count", String(res.events.length)));
+  }
+
+  if (res.events == null) {
+    const empty = el("div", "empty");
+    empty.append(el("div", null, res.enabled
+      ? `No one has looked for ${dayLabel}'s events yet.`
+      : "Finding events on scrape is off in Settings."));
+    empty.append(eventsRefreshBtn("Find events"));
+    list.appendChild(empty);
+    return;
+  }
+  if (!res.events.length) {
+    const empty = el("div", "empty");
+    empty.append(el("div", null, `Nothing that happened on ${dayLabel} came up in more than one of its ${res.tweetCount} tweets.`));
+    empty.append(eventsRefreshBtn("Look again"));
+    list.appendChild(empty);
+    return;
+  }
+  for (const ev of res.events) list.appendChild(eventEl(ev));
+  const foot = el("div", "events-foot");
+  foot.append(el("span", null, `${dayLabel} · from ${res.tweetCount} tweets · found ${fmtTime(res.foundAt)}`), eventsRefreshBtn("Look again"));
+  list.appendChild(foot);
+  list.appendChild(Digest.endCard());
+}
+
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+showTab(state.tab);
+
 console.log("[app] listeners attaching...");
 $("#scrape").addEventListener("click", () => {
   console.log("[app] scrape button clicked");
@@ -434,10 +571,8 @@ $("#reclassify").addEventListener("click", () => {
   runJob("reclassify");
 });
 console.log("[app] listeners attached, reclassify el=", $("#reclassify"));
-$("#batch").addEventListener("change", (e) => {
-  state.batch = e.target.value ? String(e.target.value) : null;
-  render().catch((err) => toast(err.message, "error"));
-});
+$("#olderBatch").addEventListener("click", () => stepBatch(1));
+$("#newerBatch").addEventListener("click", () => stepBatch(-1));
 
 // People search: X's People results in a dropdown. People you open are
 // remembered server-side (meta "people.recent") and listed when the box is
@@ -686,13 +821,15 @@ $("#peopleSearch").addEventListener("focusout", (e) => {
 // so profile and tweet pages honour them too.
 const LABS = [
   { key: "classify", box: "#labsClassify", name: "Classify on scrape",
-    desc: "Scrape sorts new tweets into topics and noise. Off: scrapes only fetch, new tweets land in Unsorted (and aren't translated) until you reclassify." },
+    desc: "Scrape sorts new tweets into topics and noise, and writes each one's one-line gist. Off: scrapes only fetch, new tweets land in Unsorted (and aren't translated) until you reclassify." },
   { key: "feedTranslate", box: "#labsTranslate", name: "Translate feed tweets", needsTranslate: true,
     desc: "After a scrape, non-English tweets in this feed are translated to English." },
   { key: "pageTranslate", box: "#labsTranslate", name: "Auto-translate on pages", needsTranslate: true,
     desc: "Profiles and tweet pages translate non-English tweets as they load. Off: each one gets a Translate link instead." },
   { key: "summary", box: "#labsPages", name: "Profile summaries",
     desc: "The ✦ button on profiles summarizes the last two weeks of someone's posts." },
+  { key: "reasons", box: "#labsPages", name: "Why they think this",
+    desc: "The ⋯ menu on each tweet has “Why does @author think this?”, which finds the author's own earlier posts that explain it: facts, sources, cause-and-effect, answers to the pushback and posts they retweeted, plus the replies that argue against it. About 4 X searches and 2 LLM calls the first time; the result is kept, so opening it again is free." },
   { key: "recommend", box: "#labsPages", name: "Tweet recommendations",
     desc: "Opening a tweet adds a sidebar of 4–5 related tweets. The LLM writes three searches from the tweet and its replies, then picks the best results. Uses LLM calls for every tweet you open." },
 ];
@@ -771,7 +908,7 @@ async function maybePromptScrape() {
   if (scrapePromptShown || state.busy) return;
   try {
     const snap = await api(`/api/snapshot?noise=${state.noise ? 1 : 0}`);
-    if (snap.hasBatchToday === false) {
+    if (snap.hasBatchToday === false && snap.scrapesLeft !== 0) {
       scrapePromptShown = true;
       $("#scrapeModal").showModal();
     }

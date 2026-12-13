@@ -77,9 +77,10 @@ proc renderReplySection(conv: Conversation; prefs: Prefs; path: string;
 
 proc renderConversation*(conv: Conversation; prefs: Prefs; path: string;
                          sort = Relevance; collapseReplies = false;
-                         openReplies = false): VNode =
+                         openReplies = false; reasonsPanel = false): VNode =
   ## collapseReplies folds the replies under a "Show replies" toggle (x-time
-  ## Labs); openReplies starts it open.
+  ## Labs); openReplies starts it open. reasonsPanel adds the empty "Why they
+  ## think this" panel under the thread, which /js/reasons.js fills in.
   let hasAfter = conv.after.content.len > 0
   let threadId = conv.tweet.threadId
   buildHtml(tdiv(class="conversation")):
@@ -107,6 +108,10 @@ proc renderConversation*(conv: Conversation; prefs: Prefs; path: string;
 
           if hasMore:
             renderMoreReplies(conv.after)
+
+    if reasonsPanel:
+      tdiv(class="reasons-panel", id="reasons", data-tweetid=($conv.tweet.id),
+           data-author=conv.tweet.user.username)
 
     if not prefs.hideReplies:
       let replies = renderReplySection(conv, prefs, path, sort)

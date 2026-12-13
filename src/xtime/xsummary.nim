@@ -139,7 +139,7 @@ proc runSummary(run: SumRun) {.async.} =
     echo "[xtime] summary @", run.username, ": summarizing ", posts.len, " posts"
     let p = sumOpts.provider
     let parsed = await callLlmChat(p.model, p.baseUrl, p.apiKeyEnv,
-      summaryPrompt, $promptInput(user, posts), p.timeoutMs, p.reasoningEffort)
+      summaryPrompt, $promptInput(user, posts), p.timeoutMs, p.reasoningEffort, extraBody = p.extraBody)
     sumStore.setUserSummary(key, $buildSummary(user, posts, parsed))
     runs.del key
     echo "[xtime] summary @", run.username, ": done in ", epochMs() - run.startedAt, "ms"
