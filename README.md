@@ -4,7 +4,7 @@
 
 **Your X feed as a short list of topics. Then it ends.**
 
-One scrape. One list. And you've caught up. No infinite scroll, no replies, no posting.
+One scrape. One list. And you've caught up. No infinite scroll, no notifications, no posting from the app.
 Self-hosted, free and open source.
 
 <p align="center">
